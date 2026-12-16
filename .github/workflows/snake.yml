@@ -14,12 +14,17 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     steps:
-      - uses: Platane/snk/svg-only@v3
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
-          github_user_name: ${{ github.repository_owner }}
-          outputs: |
-            dist/snake.svg?color_snake=#2b2b29&color_dots=#ebe5d6,#d9cfb3,#c9b98a,#a89560,#7d6b3f
-            dist/snake-dark.svg?color_snake=#c9b98a&color_dots=#2a2824,#4a4331,#7d6b3f,#a89560,#d4c493
+          node-version: 20
+
+      - name: Générer le serpent qui grandit
+        run: node .github/snake-grow/generate.mjs --out=dist
+        env:
+          GITHUB_USER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: crazy-max/ghaction-github-pages@v3.1.0
         with:
