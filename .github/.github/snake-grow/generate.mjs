@@ -76,14 +76,35 @@ const n = (x) => +x.toFixed(2) + 0;
 function render(weeks, th) {
   const W = weeks.length;
 
-  // Parcours en zigzag, colonne par colonne
+  // Grille des contributions
   const cells = [];
   for (let c = 0; c < W; c++) {
-    const rows = [0, 1, 2, 3, 4, 5, 6];
-    if (c % 2) rows.reverse();
-    for (const r of rows) cells.push({ c, r, level: weeks[c][r] ?? 0, exists: weeks[c][r] !== null });
+    for (let r = 0; r < 7; r++) {
+      cells.push({ c, r, level: weeks[c][r] ?? 0, exists: weeks[c][r] !== null });
+    }
   }
-  const C = cells.length;
+  const cellsByPosition = new Map(cells.map((cell) => [`${cell.c},${cell.r}`, cell]));
+
+  // À chaque étape, le serpent choisit la contribution restante la plus proche.
+  const remaining = new Set(cells.filter((cell) => cell.level > 0).map((cell) => `${cell.c},${cell.r}`));
+  const route = [];
+  let current = { c: -1, r: 0 };
+  while (remaining.size > 0) {
+    let target;
+    let distance = Infinity;
+    for (const key of remaining) {
+      const cell = cellsByPosition.get(key);
+      const candidateDistance = Math.hypot(cell.c - current.c, cell.r - current.r);
+      if (candidateDistance < distance) {
+        target = cell;
+        distance = candidateDistance;
+      }
+    }
+    route.push(target);
+    remaining.delete(`${target.c},${target.r}`);
+    current = { c: target.c, r: target.r };
+  }
+  const C = route.length;
 
   const X0 = (PAD + 1) * PITCH;
   const Y0 = 15;
@@ -92,44 +113,65 @@ function render(weeks, th) {
   const width = X0 + W * PITCH + 15;
   const height = Y0 + 7 * PITCH + 15;
 
-  // Tracé du serpent : PAD points hors grille, puis toutes les cases
+  // Tracé du serpent : PAD points hors grille, puis les cases de son itinéraire
   const pts = [];
   for (let k = -PAD; k < 0; k++) pts.push([cx(k), cy(0)]);
-  for (const cell of cells) pts.push([cx(cell.c), cy(cell.r)]);
+  for (const cell of route) pts.push([cx(cell.c), cy(cell.r)]);
   const d = "M" + pts.map((p) => `${n(p[0])} ${n(p[1])}`).join(" L");
-  const GAP = Math.ceil(pts.length * PITCH * 2);
+  const pathLength = pts.slice(1).reduce((length, point, i) => {
+    const previous = pts[i];
+    return length + Math.hypot(point[0] - previous[0], point[1] - previous[1]);
+  }, 0);
+  const GAP = Math.ceil(pathLength + PITCH * 2);
+
+  const routeDistances = [];
+  let distanceTravelled = 0;
+  let previous = { c: -1, r: 0 };
+  for (const cell of route) {
+    distanceTravelled += Math.hypot(cell.c - previous.c, cell.r - previous.r) * PITCH;
+    routeDistances.push(distanceTravelled);
+    previous = cell;
+  }
 
   // Chronologie
-  const Tmove = C * DT;
+  const Tmove = (distanceTravelled / PITCH) * DT;
   const T = Tmove + HOLD + FADE + 0.5;
   const pct = (t) => ((t / T) * 100).toFixed(3);
 
   let snakeKf = "";
   let headKf = "";
-  const eatKf = new Map(); // index de case -> keyframes
+  const eatKf = new Map(); // position de contribution -> keyframes
+  const eatenCells = new Set();
   let eaten = 0;
-  let last = { L: 0, off: 0, s: 0 };
+  let last = { L: L0 * PITCH, off: 0, s: (PAD - 1) * PITCH };
 
   for (let j = 0; j <= C; j++) {
+    const distance = j === 0 ? 0 : routeDistances[j - 1];
+    const elapsed = (distance / PITCH) * DT;
     if (j > 0) {
-      const cell = cells[j - 1];
-      if (cell.level > 0) {
+      const cell = route[j - 1];
+      const key = `${cell.c},${cell.r}`;
+      if (cell.level > 0 && !eatenCells.has(key)) {
+        eatenCells.add(key);
         eaten++;
-        const pe = (j * DT) / T * 100;
+        const pe = (elapsed / T) * 100;
         eatKf.set(
-          j,
-          `@keyframes e${j}{0%,${pe.toFixed(3)}%{fill:${th.dots[cell.level]}}${(pe + 0.001).toFixed(3)}%,99.900%{fill:${th.dots[0]}}100%{fill:${th.dots[cell.level]}}}`
+          key,
+          {
+            name: `e${j}`,
+            css: `@keyframes e${j}{0%,${pe.toFixed(3)}%{fill:${th.dots[cell.level]}}${(pe + 0.001).toFixed(3)}%,99.900%{fill:${th.dots[0]}}100%{fill:${th.dots[cell.level]}}}`,
+          }
         );
       }
     }
     // Le serpent grandit : la queue reste en place quand la tête mange
     const L = (L0 + eaten) * PITCH;
-    const s = (PAD - 1 + j) * PITCH; // position de la tête le long du tracé
+    const s = (PAD - 1) * PITCH + distance;
     const off = n(-(s - L));
     last = { L, off, s };
     const op = j === 0 ? ";opacity:1" : "";
-    snakeKf += `${pct(j * DT)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}${op}}`;
-    headKf += `${pct(j * DT)}%{stroke-dashoffset:${n(-s)}${op}}`;
+    snakeKf += `${pct(elapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}${op}}`;
+    headKf += `${pct(elapsed)}%{stroke-dashoffset:${n(-s)}${op}}`;
   }
 
   const first = { L: L0 * PITCH, off: 0, s: (PAD - 1) * PITCH };
@@ -146,12 +188,12 @@ function render(weeks, th) {
 
   // Cases
   let rects = "";
-  cells.forEach((cell, i) => {
+  cells.forEach((cell) => {
     if (!cell.exists) return;
     const x = n(X0 + cell.c * PITCH);
     const y = n(Y0 + cell.r * PITCH);
-    const j = i + 1;
-    const anim = eatKf.has(j) ? ` style="animation:e${j} ${n(T)}s linear infinite"` : "";
+    const key = `${cell.c},${cell.r}`;
+    const anim = eatKf.has(key) ? ` style="animation:${eatKf.get(key).name} ${n(T)}s linear infinite"` : "";
     rects += `<rect x="${x}" y="${y}" width="${SIZE}" height="${SIZE}" rx="2" fill="${th.dots[cell.level]}"${anim}/>`;
   });
 
@@ -162,7 +204,7 @@ function render(weeks, th) {
 .h{stroke:${th.head};stroke-width:${SIZE + 1};stroke-dasharray:0.01 ${GAP};animation:h ${n(T)}s linear infinite}
 @keyframes s{${snakeKf}}
 @keyframes h{${headKf}}
-${[...eatKf.values()].join("\n")}
+${[...eatKf.values()].map((animation) => animation.css).join("\n")}
 @media (prefers-reduced-motion:reduce){.s,.h,rect{animation:none!important}}
 </style>
 ${rects}
