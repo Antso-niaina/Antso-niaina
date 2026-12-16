@@ -124,54 +124,95 @@ function render(weeks, th) {
   }, 0);
   const GAP = Math.ceil(pathLength + PITCH * 2);
 
-  const routeDistances = [];
-  let distanceTravelled = 0;
-  let previous = { c: -1, r: 0 };
-  for (const cell of route) {
-    distanceTravelled += Math.hypot(cell.c - previous.c, cell.r - previous.r) * PITCH;
-    routeDistances.push(distanceTravelled);
-    previous = cell;
+  // Chronologie : vitesse variable selon les virages, avec une courte pause sur les cases mangées.
+  const cumulativeDistances = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cumulativeDistances[i] =
+      cumulativeDistances[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
   }
 
-  // Chronologie
-  const Tmove = (distanceTravelled / PITCH) * DT;
+  const states = [];
+  const eatenCells = new Set();
+  let cumulativeTime = 0;
+  let eaten = 0;
+  for (let i = PAD - 1; i < pts.length; i++) {
+    if (i > PAD - 1) {
+      const segmentLength = cumulativeDistances[i] - cumulativeDistances[i - 1];
+      let speedFactor = 0.94 + 0.08 * Math.sin(i * 1.618);
+      if (i > 1) {
+        const previousX = pts[i - 1][0] - pts[i - 2][0];
+        const previousY = pts[i - 1][1] - pts[i - 2][1];
+        const currentX = pts[i][0] - pts[i - 1][0];
+        const currentY = pts[i][1] - pts[i - 1][1];
+        const cross = Math.abs(previousX * currentY - previousY * currentX);
+        if (cross > 0.01) speedFactor *= 1.32;
+        else speedFactor *= 0.88;
+      }
+      cumulativeTime += (segmentLength / PITCH) * DT * speedFactor;
+    }
+
+    let pause = 0;
+    if (i >= PAD) {
+      const cell = route[i - PAD];
+      const key = `${cell.c},${cell.r}`;
+      if (cell.level > 0 && !eatenCells.has(key)) {
+        eatenCells.add(key);
+        eaten++;
+        pause = 0.018 + cell.level * 0.012;
+      }
+    }
+    states.push({
+      i,
+      distance: cumulativeDistances[i],
+      elapsed: cumulativeTime,
+      pause,
+      eaten,
+    });
+    cumulativeTime += pause;
+  }
+
+  const Tmove = cumulativeTime;
   const T = Tmove + HOLD + FADE + 0.5;
   const pct = (t) => ((t / T) * 100).toFixed(3);
 
   let snakeKf = "";
   let headKf = "";
   const eatKf = new Map(); // position de contribution -> keyframes
-  const eatenCells = new Set();
-  let eaten = 0;
-  let last = { L: L0 * PITCH, off: 0, s: (PAD - 1) * PITCH };
+  eaten = 0;
+  let last = { L: L0 * PITCH, off: 0, s: cumulativeDistances[PAD - 1] };
 
-  for (let j = 0; j <= C; j++) {
-    const distance = j === 0 ? 0 : routeDistances[j - 1];
-    const elapsed = (distance / PITCH) * DT;
-    if (j > 0) {
-      const cell = route[j - 1];
-      const key = `${cell.c},${cell.r}`;
-      if (cell.level > 0 && !eatenCells.has(key)) {
-        eatenCells.add(key);
-        eaten++;
-        const pe = (elapsed / T) * 100;
-        eatKf.set(
-          key,
-          {
-            name: `e${j}`,
-            css: `@keyframes e${j}{0%,${pe.toFixed(3)}%{fill:${th.dots[cell.level]}}${(pe + 0.001).toFixed(3)}%,99.900%{fill:${th.dots[0]}}100%{fill:${th.dots[cell.level]}}}`,
-          }
-        );
-      }
-    }
+  for (let j = 0; j < states.length; j++) {
+    const state = states[j];
+    eaten = state.eaten;
+    const distance = state.distance;
+    const elapsed = state.elapsed;
     // Le serpent grandit : la queue reste en place quand la tête mange
     const L = (L0 + eaten) * PITCH;
-    const s = (PAD - 1) * PITCH + distance;
+    const s = distance;
     const off = n(-(s - L));
     last = { L, off, s };
     const op = j === 0 ? ";opacity:1" : "";
-    snakeKf += `${pct(elapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}${op}}`;
-    headKf += `${pct(elapsed)}%{stroke-dashoffset:${n(-s)}${op}}`;
+    const easing = j === 0 ? "" : ";animation-timing-function:ease-in-out";
+    snakeKf += `${pct(elapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}${op}${easing}}`;
+    headKf += `${pct(elapsed)}%{stroke-dashoffset:${n(-s)}${op}${easing}}`;
+
+    if (state.i >= PAD) {
+      const cell = route[state.i - PAD];
+      const key = `${cell.c},${cell.r}`;
+      if (cell.level > 0 && eatenCells.has(key)) {
+        const pe = (elapsed / T) * 100;
+        eatKf.set(key, {
+          name: `e${j}`,
+          css: `@keyframes e${j}{0%,${pe.toFixed(3)}%{fill:${th.dots[cell.level]}}${(pe + 0.001).toFixed(3)}%,99.900%{fill:${th.dots[0]}}100%{fill:${th.dots[cell.level]}}}`,
+        });
+      }
+    }
+
+    if (state.pause > 0) {
+      const pausedElapsed = elapsed + state.pause;
+      snakeKf += `${pct(pausedElapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}}`;
+      headKf += `${pct(pausedElapsed)}%{stroke-dashoffset:${n(-s)}}`;
+    }
   }
 
   const first = { L: L0 * PITCH, off: 0, s: (PAD - 1) * PITCH };
