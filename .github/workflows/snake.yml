@@ -21,7 +21,7 @@ jobs:
           node-version: 20
 
       - name: Générer le serpent qui grandit
-        run: node .github/snake-grow/generate.mjs --out=dist
+        run: node .github/.github/snake-grow/generate.mjs --out=dist
         env:
           GITHUB_USER: ${{ github.repository_owner }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
