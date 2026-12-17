@@ -16,8 +16,6 @@ const PITCH = 15;  // pas entre deux cases (px)
 const L0 = 3;      // longueur initiale du serpent (en cases)
 const PAD = 4;     // cases "virtuelles" à gauche d'où le serpent entre
 const DT = 0.07;   // secondes par case parcourue
-const HOLD = 3;    // pause à la fin (s)
-const FADE = 1;    // disparition à la fin (s)
 
 // Couleurs reprises de votre workflow (1re couleur = 0 contribution)
 const THEMES = {
@@ -153,7 +151,7 @@ function render(weeks, th) {
   }, 0);
   const GAP = Math.ceil(pathLength + PITCH * 2);
 
-  // Chronologie : vitesse variable selon les virages, avec une courte pause sur les cases mangées.
+  // Chronologie : vitesse variable selon les virages, sans pause sur les cases mangées.
   const cumulativeDistances = [0];
   for (let i = 1; i < pts.length; i++) {
     cumulativeDistances[i] =
@@ -180,35 +178,30 @@ function render(weeks, th) {
       cumulativeTime += (segmentLength / PITCH) * DT * speedFactor;
     }
 
-    let pause = 0;
     if (i >= PAD) {
       const cell = route[i - PAD];
       const key = `${cell.c},${cell.r}`;
       if (cell.level > 0 && !eatenCells.has(key)) {
         eatenCells.add(key);
         eaten++;
-        pause = 0.018 + cell.level * 0.012;
       }
     }
     states.push({
       i,
       distance: cumulativeDistances[i],
       elapsed: cumulativeTime,
-      pause,
       eaten,
     });
-    cumulativeTime += pause;
   }
 
   const Tmove = cumulativeTime;
-  const T = Tmove + HOLD + FADE + 0.5;
+  const T = Tmove || 1;
   const pct = (t) => ((t / T) * 100).toFixed(3);
 
   let snakeKf = "";
   let headKf = "";
   const eatKf = new Map(); // position de contribution -> keyframes
   eaten = 0;
-  let last = { L: L0 * PITCH, off: 0, s: cumulativeDistances[PAD - 1] };
 
   for (let j = 0; j < states.length; j++) {
     const state = states[j];
@@ -219,11 +212,9 @@ function render(weeks, th) {
     const L = (L0 + eaten) * PITCH;
     const s = distance;
     const off = n(-(s - L));
-    last = { L, off, s };
     const op = j === 0 ? ";opacity:1" : "";
-    const easing = j === 0 ? "" : ";animation-timing-function:ease-in-out";
-    snakeKf += `${pct(elapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}${op}${easing}}`;
-    headKf += `${pct(elapsed)}%{stroke-dashoffset:${n(-s)}${op}${easing}}`;
+    snakeKf += `${pct(elapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}${op}}`;
+    headKf += `${pct(elapsed)}%{stroke-dashoffset:${n(-s)}${op}}`;
 
     if (state.i >= PAD) {
       const cell = route[state.i - PAD];
@@ -236,25 +227,11 @@ function render(weeks, th) {
         });
       }
     }
-
-    if (state.pause > 0) {
-      const pausedElapsed = elapsed + state.pause;
-      snakeKf += `${pct(pausedElapsed)}%{stroke-dasharray:${L} ${GAP};stroke-dashoffset:${off}}`;
-      headKf += `${pct(pausedElapsed)}%{stroke-dashoffset:${n(-s)}}`;
-    }
   }
 
   const first = { L: L0 * PITCH, off: 0, s: (PAD - 1) * PITCH };
-  const tHold = Tmove + HOLD;
-  const tFade = Tmove + HOLD + FADE;
-  snakeKf +=
-    `${pct(tHold)}%{stroke-dasharray:${last.L} ${GAP};stroke-dashoffset:${last.off};opacity:1}` +
-    `${pct(tFade)}%{stroke-dasharray:${last.L} ${GAP};stroke-dashoffset:${last.off};opacity:0}` +
-    `100%{stroke-dasharray:${first.L} ${GAP};stroke-dashoffset:${first.off};opacity:0}`;
-  headKf +=
-    `${pct(tHold)}%{stroke-dashoffset:${n(-last.s)};opacity:1}` +
-    `${pct(tFade)}%{stroke-dashoffset:${n(-last.s)};opacity:0}` +
-    `100%{stroke-dashoffset:${n(-first.s)};opacity:0}`;
+  snakeKf += `100%{stroke-dasharray:${first.L} ${GAP};stroke-dashoffset:${first.off};opacity:1}`;
+  headKf += `100%{stroke-dashoffset:${n(-first.s)};opacity:1}`;
 
   // Cases
   let rects = "";
