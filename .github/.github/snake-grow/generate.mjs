@@ -89,19 +89,48 @@ function render(weeks, th) {
   const remaining = new Set(cells.filter((cell) => cell.level > 0).map((cell) => `${cell.c},${cell.r}`));
   const route = [];
   let current = { c: -1, r: 0 };
+
+  function findPath(start, target) {
+    const keyOf = ({ c, r }) => `${c},${r}`;
+    const startKey = keyOf(start);
+    const targetKey = keyOf(target);
+    const queue = [start];
+    const previous = new Map([[startKey, null]]);
+
+    for (let i = 0; i < queue.length && !previous.has(targetKey); i++) {
+      const cell = queue[i];
+      for (const [dc, dr] of [[1, 0], [0, -1], [0, 1], [-1, 0]]) {
+        const next = { c: cell.c + dc, r: cell.r + dr };
+        if (next.c < 0 || next.c >= W || next.r < 0 || next.r >= 7) continue;
+        const nextKey = keyOf(next);
+        if (previous.has(nextKey)) continue;
+        previous.set(nextKey, keyOf(cell));
+        queue.push(next);
+      }
+    }
+
+    const path = [];
+    for (let key = targetKey; key !== startKey; key = previous.get(key)) {
+      path.push(cellsByPosition.get(key));
+    }
+    return path.reverse();
+  }
+
   while (remaining.size > 0) {
     let target;
     let distance = Infinity;
     for (const key of remaining) {
       const cell = cellsByPosition.get(key);
-      const candidateDistance = Math.hypot(cell.c - current.c, cell.r - current.r);
+      const candidateDistance = Math.abs(cell.c - current.c) + Math.abs(cell.r - current.r);
       if (candidateDistance < distance) {
         target = cell;
         distance = candidateDistance;
       }
     }
-    route.push(target);
-    remaining.delete(`${target.c},${target.r}`);
+    for (const cell of findPath(current, target)) {
+      route.push(cell);
+      remaining.delete(`${cell.c},${cell.r}`);
+    }
     current = { c: target.c, r: target.r };
   }
   const C = route.length;
@@ -199,7 +228,7 @@ function render(weeks, th) {
     if (state.i >= PAD) {
       const cell = route[state.i - PAD];
       const key = `${cell.c},${cell.r}`;
-      if (cell.level > 0 && eatenCells.has(key)) {
+      if (cell.level > 0 && eatenCells.has(key) && !eatKf.has(key)) {
         const pe = (elapsed / T) * 100;
         eatKf.set(key, {
           name: `e${j}`,
